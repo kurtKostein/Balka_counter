@@ -1,10 +1,13 @@
+import os
+
 from sqlalchemy import (create_engine, String, Integer, ForeignKey,
                         UniqueConstraint, CheckConstraint, event)
 from sqlalchemy.orm import (declarative_base, relationship, sessionmaker,
                             Mapped, mapped_column)
 
 Base = declarative_base()
-engine = create_engine("sqlite:///assemblies.db")
+DB_PATH = os.getenv('BALKA_DB', 'assemblies.db')
+engine = create_engine(f'sqlite:///{DB_PATH}')
 Session = sessionmaker(bind=engine)
 
 
