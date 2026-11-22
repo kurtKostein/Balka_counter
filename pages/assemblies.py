@@ -1,6 +1,8 @@
 from nicegui import ui
+from sqlalchemy.orm import joinedload
 
-from calculations import apply_stock_recalc, resolve_type_id
+from calculations import (apply_stock_recalc, assembly_demand,
+                          resolve_type_id)
 from database import Assembly, AssemblyType, BOMItem, Session
 from pages.registry import refresh, register
 
@@ -9,11 +11,20 @@ from pages.registry import refresh, register
 def assemblies_table():
     with Session() as s:
         asm = s.query(Assembly).order_by(Assembly.name).all()
+        child_items = (s.query(BOMItem)
+                       .filter(BOMItem.child_assembly_id.isnot(None))
+                       .options(joinedload(BOMItem.assembly))
+                       .all())
+        need = {}
+        for it in child_items:
+            need[it.child_assembly_id] = need.get(it.child_assembly_id, 0) \
+                + it.qty_per_assembly * it.assembly.planned_qty
         rows = [{
             'id': a.id, 'name': a.name,
             'type': a.asm_type.name if a.asm_type else '—',
             'plan': a.planned_qty,
             'done': a.assembled_qty, 'remaining': a.remaining,
+            'need': need.get(a.id, 0) if a.is_subassembly else '—',
         } for a in asm]
 
     columns = [
@@ -22,6 +33,7 @@ def assemblies_table():
         {'name': 'plan', 'label': 'План', 'field': 'plan'},
         {'name': 'done', 'label': 'Собрано', 'field': 'done'},
         {'name': 'remaining', 'label': 'Осталось', 'field': 'remaining'},
+        {'name': 'need', 'label': 'Нужно родителям', 'field': 'need'},
     ]
     table = ui.table(columns=columns, rows=rows, row_key='id').classes('w-full')
     table.on('rowClick', lambda e: edit_assembly_dialog(e.args[1]['id']))
@@ -38,6 +50,11 @@ def edit_assembly_dialog(asm_id=None):
         plan_val = a.planned_qty if a else 1
         done_val = a.assembled_qty if a else 0
         type_val = a.type_id if a else None
+        sub_val = a.is_subassembly if a else False
+        need_val = assembly_demand(s, a) if a else 0
+        used_as_child = bool(
+            asm_id and s.query(BOMItem).filter_by(
+                child_assembly_id=asm_id).count())
         type_opts = {t.id: t.name
                      for t in s.query(AssemblyType).order_by(
                          AssemblyType.name)}
@@ -49,6 +66,15 @@ def edit_assembly_dialog(asm_id=None):
         done = ui.number('Собрано (шт.)', value=done_val, min=0, format='%d')
         sel_type = ui.select(type_opts, label='Тип (необязательно)',
                              value=type_val).classes('w-full')
+        cb_sub = ui.checkbox(
+            'Подсборка — может входить в состав других сборок',
+            value=sub_val)
+        if asm_id and sub_val and used_as_child:
+            ui.label(f'Требуется родительскими сборками: {need_val} шт.'
+                     ).classes('text-sm text-gray-600')
+            ui.button(f'План = {need_val} (потребность родителей)',
+                      on_click=lambda: plan.set_value(need_val)
+                      ).props('flat dense')
 
         def save():
             new_name = (name.value or '').strip()
@@ -73,6 +99,14 @@ def edit_assembly_dialog(asm_id=None):
                     ui.notify(f'Сборка «{new_name}» уже существует',
                               type='negative')
                     return
+                a = s.get(Assembly, asm_id) if asm_id else None
+                if (a and a.is_subassembly and not cb_sub.value
+                        and s.query(BOMItem).filter_by(
+                            child_assembly_id=asm_id).count()):
+                    ui.notify('Сборка входит в состав других сборок — '
+                              'сначала уберите её из их составов',
+                              type='negative')
+                    return
                 has_items = bool(
                     asm_id and s.query(BOMItem).filter_by(
                         assembly_id=asm_id).count())
@@ -92,6 +126,7 @@ def edit_assembly_dialog(asm_id=None):
                 a.planned_qty = p_val
                 a.assembled_qty = d_val
                 a.type_id = resolve_type_id(s, sel_type.value)
+                a.is_subassembly = bool(cb_sub.value)
                 if not asm_id:
                     s.add(a)
                 s.flush()
@@ -148,11 +183,17 @@ def confirm_delete_assembly(asm_id, parent_dialog=None):
     with Session() as s:
         a = s.get(Assembly, asm_id)
         name = a.name if a else ''
+        used_as_child = s.query(BOMItem).filter_by(
+            child_assembly_id=asm_id).count()
 
     with ui.dialog() as d, ui.card():
         ui.label(f'Удалить сборку «{name}»?')
         ui.label('Её состав (спецификация) тоже удалится.').classes(
             'text-negative')
+        if used_as_child:
+            ui.label(f'Она входит в состав {used_as_child} сборк(и) — '
+                     'сначала уберите её из их составов, иначе удаление '
+                     'невозможно.').classes('text-negative')
 
         def do_delete():
             with Session() as s:
@@ -168,7 +209,9 @@ def confirm_delete_assembly(asm_id, parent_dialog=None):
             ui.notify(f'Сборка «{name}» удалена', type='positive')
 
         with ui.row():
-            ui.button('Да, удалить', on_click=do_delete).props('color=negative')
+            if not used_as_child:
+                ui.button('Да, удалить', on_click=do_delete).props(
+                    'color=negative')
             ui.button('Отмена', on_click=d.close).props('flat')
     d.open()
 

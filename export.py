@@ -36,18 +36,21 @@ def build_export_data():
                              a.asm_type.name if a.asm_type else '',
                              a.planned_qty, a.assembled_qty, a.remaining])
 
-        bom_rows = [['Сборка', 'Тип', 'Деталь', 'Кол-во на сборку',
+        bom_rows = [['Сборка', 'Тип', 'Компонент', 'Кол-во на сборку',
                      'Всего по плану']]
         items = (s.query(BOMItem)
                  .options(joinedload(BOMItem.assembly),
-                          joinedload(BOMItem.part))
+                          joinedload(BOMItem.part),
+                          joinedload(BOMItem.child_assembly))
                  .all())
         items.sort(key=lambda it: (it.assembly.name, it.id))
         for it in items:
             a = it.assembly
+            comp = it.part.name if it.part_id \
+                else f'⚙ {it.child_assembly.name}'
             bom_rows.append([a.name,
                              a.asm_type.name if a.asm_type else '',
-                             it.part.name, it.qty_per_assembly,
+                             comp, it.qty_per_assembly,
                              it.qty_per_assembly * a.planned_qty])
 
     return {'Детали': parts_rows, 'Сборки': asm_rows,
