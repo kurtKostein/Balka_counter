@@ -81,49 +81,4 @@ class BOMItem(Base):
         return self.part.name if self.part_id else self.child_assembly.name
 
 
-def _table_columns(conn, table):
-    return {row[1] for row in conn.exec_driver_sql(
-        f'PRAGMA table_info({table})')}
-
-
-def _migrate(conn):
-    """Дополняет существующую базу схемой подсборок.
-
-    Колонку assemblies.is_subassembly добавляет ALTER TABLE, а
-    bom_items пересоздаёт — SQLite не умеет добавлять CHECK и UNIQUE
-    к уже существующей таблице. Данные составов сохраняются.
-    """
-    tables = {r[0] for r in conn.exec_driver_sql(
-        "SELECT name FROM sqlite_master WHERE type='table'")}
-    if 'assemblies' not in tables:
-        return                      # новая база: create_all всё создаст
-    if 'is_subassembly' not in _table_columns(conn, 'assemblies'):
-        conn.exec_driver_sql(
-            'ALTER TABLE assemblies '
-            'ADD COLUMN is_subassembly BOOLEAN NOT NULL DEFAULT 0')
-    if 'child_assembly_id' not in _table_columns(conn, 'bom_items'):
-        conn.exec_driver_sql('''
-            CREATE TABLE bom_items_new (
-                id INTEGER NOT NULL PRIMARY KEY,
-                assembly_id INTEGER NOT NULL REFERENCES assemblies (id),
-                part_id INTEGER REFERENCES parts (id),
-                child_assembly_id INTEGER REFERENCES assemblies (id),
-                qty_per_assembly INTEGER NOT NULL DEFAULT 1,
-                CONSTRAINT check_qty CHECK (qty_per_assembly >= 1),
-                CONSTRAINT check_one_component
-                    CHECK ((part_id IS NULL) != (child_assembly_id IS NULL)),
-                UNIQUE (assembly_id, part_id),
-                UNIQUE (assembly_id, child_assembly_id)
-            )''')
-        conn.exec_driver_sql('''
-            INSERT INTO bom_items_new (id, assembly_id, part_id,
-                                       qty_per_assembly)
-            SELECT id, assembly_id, part_id, qty_per_assembly
-            FROM bom_items''')
-        conn.exec_driver_sql('DROP TABLE bom_items')
-        conn.exec_driver_sql('ALTER TABLE bom_items_new RENAME TO bom_items')
-
-
-with engine.begin() as conn:
-    _migrate(conn)
 Base.metadata.create_all(engine)

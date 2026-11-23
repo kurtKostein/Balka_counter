@@ -1,12 +1,11 @@
 """Тесты подсборок: списание готовых подсборок как складской единицы,
-спрос родителей, защита от циклов и миграция старой схемы базы."""
+спрос родителей и защита от циклов."""
 
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
-import database
 from calculations import (apply_stock_recalc, assembly_demand,
                           assembly_descendants, parts_stats)
 from database import Assembly, BOMItem, Base, Part
@@ -180,61 +179,3 @@ def test_duplicate_child_rejected(db):
                    BOMItem(assembly_id=a.id, child_assembly_id=b.id)])
         with pytest.raises(IntegrityError):
             s.commit()
-
-
-# ---------- миграция старой схемы ----------
-
-def test_migrate_old_schema_keeps_data(tmp_path):
-    """База без подсборок (старая схема) получает новые колонки,
-    данные составов сохраняются."""
-    engine = create_engine(f'sqlite:///{tmp_path}/old.db')
-    with engine.begin() as conn:
-        conn.exec_driver_sql(
-            'CREATE TABLE parts (id INTEGER NOT NULL PRIMARY KEY, '
-            'name VARCHAR NOT NULL UNIQUE, made_qty INTEGER NOT NULL, '
-            'CHECK (made_qty >= 0))')
-        conn.exec_driver_sql(
-            'CREATE TABLE assemblies (id INTEGER NOT NULL PRIMARY KEY, '
-            'name VARCHAR NOT NULL UNIQUE, '
-            'planned_qty INTEGER NOT NULL DEFAULT 1, '
-            'assembled_qty INTEGER NOT NULL DEFAULT 0, type_id INTEGER, '
-            'CHECK (planned_qty >= 0), CHECK (assembled_qty >= 0), '
-            'CHECK (assembled_qty <= planned_qty))')
-        conn.exec_driver_sql(
-            'CREATE TABLE bom_items (id INTEGER NOT NULL PRIMARY KEY, '
-            'assembly_id INTEGER NOT NULL REFERENCES assemblies (id), '
-            'part_id INTEGER NOT NULL REFERENCES parts (id), '
-            'qty_per_assembly INTEGER NOT NULL DEFAULT 1, '
-            'UNIQUE (assembly_id, part_id), '
-            'CHECK (qty_per_assembly >= 1))')
-        conn.exec_driver_sql(
-            "INSERT INTO parts (id, name, made_qty) VALUES (1, 'Вал', 10)")
-        conn.exec_driver_sql(
-            "INSERT INTO assemblies (id, name, planned_qty, assembled_qty) "
-            "VALUES (1, 'Привод', 2, 1)")
-        conn.exec_driver_sql(
-            'INSERT INTO bom_items (id, assembly_id, part_id, '
-            'qty_per_assembly) VALUES (1, 1, 1, 4)')
-
-    with engine.begin() as conn:
-        database._migrate(conn)
-    Base.metadata.create_all(engine)   # не должно упасть или потерять данные
-
-    Session = sessionmaker(bind=engine)
-    with Session() as s:
-        part = s.get(Part, 1)
-        asm = s.get(Assembly, 1)
-        assert part.name == 'Вал' and part.made_qty == 10
-        assert asm.name == 'Привод' and asm.is_subassembly is False
-        items = s.query(BOMItem).all()
-        assert len(items) == 1
-        assert items[0].part_id == 1
-        assert items[0].child_assembly_id is None
-        assert items[0].component_name == 'Вал'
-        # новая строка с подсборкой проходит
-        unit = Assembly(name='Узел', is_subassembly=True)
-        s.add(unit)
-        s.flush()
-        s.add(BOMItem(assembly_id=asm.id, child_assembly_id=unit.id,
-                      qty_per_assembly=2))
-        s.commit()
