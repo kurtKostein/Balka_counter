@@ -1,8 +1,7 @@
 from nicegui import ui
 from sqlalchemy.orm import joinedload
 
-from calculations import (apply_stock_recalc, assembly_demand,
-                          resolve_type_id)
+from calculations import apply_stock_recalc, resolve_type_id
 from database import Assembly, AssemblyType, BOMItem, Session
 from pages.registry import refresh, register
 
@@ -11,20 +10,11 @@ from pages.registry import refresh, register
 def assemblies_table():
     with Session() as s:
         asm = s.query(Assembly).order_by(Assembly.name).all()
-        child_items = (s.query(BOMItem)
-                       .filter(BOMItem.child_assembly_id.isnot(None))
-                       .options(joinedload(BOMItem.assembly))
-                       .all())
-        need = {}
-        for it in child_items:
-            need[it.child_assembly_id] = need.get(it.child_assembly_id, 0) \
-                + it.qty_per_assembly * it.assembly.planned_qty
         rows = [{
             'id': a.id, 'name': a.name,
             'type': a.asm_type.name if a.asm_type else '—',
             'plan': a.planned_qty,
             'done': a.assembled_qty, 'remaining': a.remaining,
-            'need': need.get(a.id, 0) if a.is_subassembly else '—',
         } for a in asm]
 
     columns = [
@@ -33,7 +23,6 @@ def assemblies_table():
         {'name': 'plan', 'label': 'План', 'field': 'plan'},
         {'name': 'done', 'label': 'Собрано', 'field': 'done'},
         {'name': 'remaining', 'label': 'Осталось', 'field': 'remaining'},
-        {'name': 'need', 'label': 'Нужно родителям', 'field': 'need'},
     ]
     table = ui.table(columns=columns, rows=rows, row_key='id').classes('w-full')
     table.on('rowClick', lambda e: edit_assembly_dialog(e.args[1]['id']))
@@ -51,10 +40,6 @@ def edit_assembly_dialog(asm_id=None):
         done_val = a.assembled_qty if a else 0
         type_val = a.type_id if a else None
         sub_val = a.is_subassembly if a else False
-        need_val = assembly_demand(s, a) if a else 0
-        used_as_child = bool(
-            asm_id and s.query(BOMItem).filter_by(
-                child_assembly_id=asm_id).count())
         type_opts = {t.id: t.name
                      for t in s.query(AssemblyType).order_by(
                          AssemblyType.name)}
@@ -69,12 +54,6 @@ def edit_assembly_dialog(asm_id=None):
         cb_sub = ui.checkbox(
             'Подсборка — может входить в состав других сборок',
             value=sub_val)
-        if asm_id and sub_val and used_as_child:
-            ui.label(f'Требуется родительскими сборками: {need_val} шт.'
-                     ).classes('text-sm text-gray-600')
-            ui.button(f'План = {need_val} (потребность родителей)',
-                      on_click=lambda: plan.set_value(need_val)
-                      ).props('flat dense')
 
         def save():
             new_name = (name.value or '').strip()
