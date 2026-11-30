@@ -67,29 +67,72 @@ def parts_stats(session, parts):
 
 
 def apply_stock_recalc(session, assembly, old_assembled, new_assembled):
-    """Пересчитывает складские остатки деталей сборки после изменения
+    """Пересчитывает складские остатки компонентов сборки после изменения
     количества готовых сборок с old_assembled на new_assembled.
 
-    Прирост «Собрано» списывает детали со склада
-    (qty_per_assembly × прирост), уменьшение возвращает их на склад.
+    Прирост «Собрано» списывает компоненты со склада
+    (qty_per_assembly × прирост): детали — из part.made_qty,
+    подсборки — из assembled_qty вложенной сборки (готовые подсборки —
+    складская единица). Уменьшение возвращает их на склад.
     Остаток не уходит в минус: нехватка обрезается до нуля и попадает
-    в возвращаемый отчёт {название детали: нехватка, шт.}. Пустой
-    отчёт — пересчёт прошёл точно либо изменений не было."""
+    в возвращаемый отчёт {название компонента: нехватка, шт.}.
+    Пустой отчёт — пересчёт прошёл точно либо изменений не было."""
     delta = new_assembled - old_assembled
     if delta == 0:
         return {}
     items = (session.query(BOMItem)
              .filter_by(assembly_id=assembly.id)
-             .options(joinedload(BOMItem.part))
+             .options(joinedload(BOMItem.part),
+                      joinedload(BOMItem.child_assembly))
              .all())
     shortages = {}
     for it in items:
-        new_qty = it.part.made_qty - delta * it.qty_per_assembly
+        if it.part_id:
+            stock, name = it.part.made_qty, it.part.name
+        else:
+            stock = it.child_assembly.assembled_qty
+            name = f'подсборка «{it.child_assembly.name}»'
+        new_qty = stock - delta * it.qty_per_assembly
         if new_qty < 0:
-            shortages[it.part.name] = -new_qty
+            shortages[name] = -new_qty
             new_qty = 0
-        it.part.made_qty = new_qty
+        if it.part_id:
+            it.part.made_qty = new_qty
+        else:
+            it.child_assembly.assembled_qty = new_qty
     return shortages
+
+
+def assembly_demand(session, assembly):
+    """Сколько таких сборок требуют родительские сборки по их планам.
+
+    Для подсборки: сумма qty_per_assembly × planned_qty по всем сборкам,
+    в чей состав она входит."""
+    rows = (session.query(BOMItem)
+            .filter_by(child_assembly_id=assembly.id)
+            .options(joinedload(BOMItem.assembly))
+            .all())
+    return sum(r.qty_per_assembly * r.assembly.planned_qty for r in rows)
+
+
+def assembly_descendants(session, assembly_id):
+    """Все сборки, входящие в состав данной на любом уровне вложенности.
+
+    Используется, чтобы исключить самовложение и циклы при редактировании
+    состава."""
+    links = (session.query(BOMItem)
+             .filter(BOMItem.child_assembly_id.isnot(None))
+             .all())
+    children = {}
+    for l in links:
+        children.setdefault(l.assembly_id, set()).add(l.child_assembly_id)
+    seen, stack = set(), [assembly_id]
+    while stack:
+        for c in children.get(stack.pop(), ()):
+            if c not in seen:
+                seen.add(c)
+                stack.append(c)
+    return seen
 
 
 def resolve_type_id(session, raw):

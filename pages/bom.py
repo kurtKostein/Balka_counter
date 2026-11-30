@@ -1,7 +1,15 @@
 from nicegui import ui
+from sqlalchemy.orm import joinedload
 
+from calculations import assembly_descendants
 from database import Assembly, BOMItem, Part, Session
 from pages.registry import refresh, register
+
+
+def _item_label(it):
+    """Подпись строки состава: деталь или подсборка со значком."""
+    return it.part.name if it.part_id \
+        else f'⚙ {it.child_assembly.name}'
 
 
 @ui.refreshable
@@ -10,9 +18,12 @@ def bom_section():
         assemblies = s.query(Assembly).order_by(Assembly.name).all()
         rows = []
         for a in assemblies:
-            items = sorted(s.query(BOMItem).filter_by(assembly_id=a.id).all(),
-                           key=lambda it: it.part.name)
-            comp = ', '.join(f'{it.part.name} {it.qty_per_assembly}шт.'
+            items = sorted(
+                s.query(BOMItem).filter_by(assembly_id=a.id)
+                .options(joinedload(BOMItem.part),
+                         joinedload(BOMItem.child_assembly)).all(),
+                key=_item_label)
+            comp = ', '.join(f'{_item_label(it)} {it.qty_per_assembly}шт.'
                              for it in items) or '—'
             asm_label = (f'{a.name} · {a.asm_type.name}'
                          if a.asm_type else a.name)
@@ -42,18 +53,32 @@ register('bom', bom_section.refresh)
 
 
 def edit_assembly_bom_dialog(asm_id):
-    """Диалог редактирования состава сборки: весь список деталей внутри."""
+    """Диалог редактирования состава сборки: весь список компонентов внутри.
+
+    Компонентом может быть деталь или подсборка. Саму сборку и её
+    потомков (на любом уровне вложенности) выбрать нельзя — это защита
+    от циклов."""
     with Session() as s:
         a = s.get(Assembly, asm_id)
         if not a:
             return
         asm_name = a.name
+        forbidden = {asm_id} | assembly_descendants(s, asm_id)
         part_opts = {p.id: p.name
                      for p in s.query(Part).order_by(Part.name).all()}
+        q_sub = (s.query(Assembly)
+                 .filter(Assembly.is_subassembly.is_(True),
+                         Assembly.id.notin_(forbidden))
+                 .order_by(Assembly.name))
+        sub_opts = {sa.id: sa.name for sa in q_sub}
 
-    if not part_opts:
-        ui.notify('Сначала добавьте детали на вкладке «Детали»',
-                  type='warning')
+    # Ключи 'p<id>' / 'a<id>' различают тип компонента и не дают id совпасть
+    comp_opts = {f'p{k}': v for k, v in part_opts.items()}
+    comp_opts.update({f'a{k}': f'⚙ {v}' for k, v in sub_opts.items()})
+
+    if not comp_opts:
+        ui.notify('Сначала добавьте детали (вкладка «Детали») или '
+                  'подсборки (вкладка «Сборки»)', type='warning')
         return
 
     with ui.dialog() as dialog, ui.card():
@@ -63,14 +88,16 @@ def edit_assembly_bom_dialog(asm_id):
         def items_list():
             with Session() as s:
                 items = sorted(
-                    s.query(BOMItem).filter_by(assembly_id=asm_id).all(),
-                    key=lambda it: it.part.name)
+                    s.query(BOMItem).filter_by(assembly_id=asm_id)
+                    .options(joinedload(BOMItem.part),
+                             joinedload(BOMItem.child_assembly)).all(),
+                    key=_item_label)
             if not items:
-                ui.label('Состав пуст — добавьте детали ниже.').classes(
+                ui.label('Состав пуст — добавьте компоненты ниже.').classes(
                     'text-gray-500')
             for it in items:
                 with ui.row().classes('items-center w-full'):
-                    ui.label(it.part.name).classes('w-48')
+                    ui.label(_item_label(it)).classes('w-48')
                     qty = ui.number(value=it.qty_per_assembly, min=1,
                                     format='%d').classes('w-24')
 
@@ -108,29 +135,35 @@ def edit_assembly_bom_dialog(asm_id):
         def add():
             # --- валидация ---
             if sel.value is None:
-                ui.notify('Выберите деталь', type='warning')
+                ui.notify('Выберите компонент', type='warning')
                 return
             if qty_new.value is None or int(qty_new.value) < 1:
                 ui.notify('Количество должно быть не меньше 1',
                           type='negative')
                 return
+            kind, cid = sel.value[0], int(sel.value[1:])
             with Session() as s:
-                existing = s.query(BOMItem).filter_by(
-                    assembly_id=asm_id, part_id=sel.value).first()
+                q = s.query(BOMItem).filter_by(assembly_id=asm_id)
+                existing = (q.filter_by(part_id=cid).first() if kind == 'p'
+                            else q.filter_by(child_assembly_id=cid).first())
                 if existing:
                     existing.qty_per_assembly = int(qty_new.value)
-                    ui.notify('Деталь уже в составе — количество обновлено',
+                    ui.notify('Компонент уже в составе — количество обновлено',
                               type='positive')
                 else:
-                    s.add(BOMItem(assembly_id=asm_id, part_id=sel.value,
-                                  qty_per_assembly=int(qty_new.value)))
-                    ui.notify('Деталь добавлена в состав', type='positive')
+                    s.add(BOMItem(
+                        assembly_id=asm_id,
+                        part_id=cid if kind == 'p' else None,
+                        child_assembly_id=cid if kind == 'a' else None,
+                        qty_per_assembly=int(qty_new.value)))
+                    ui.notify('Компонент добавлен в состав', type='positive')
                 s.commit()
             items_list.refresh()
             refresh('parts')
 
         with ui.row().classes('items-center w-full'):
-            sel = ui.select(part_opts, label='Деталь').classes('grow')
+            sel = ui.select(comp_opts, label='Компонент (⚙ — подсборка)'
+                            ).classes('grow')
             qty_new = ui.number('Кол-во', value=1, min=1,
                                 format='%d').classes('w-24')
             ui.button('Добавить', on_click=add).props('dense')

@@ -215,35 +215,39 @@ def _import_bom(s, rows, report, sheet_asm, asm_by_name):
         return
     header = rows[0]
     i_asm = _col(header, 'Сборка', SHEET_BOM)
-    i_part = _col(header, 'Деталь', SHEET_BOM)
+    # старые таблицы называют колонку «Деталь» — принимаем оба варианта
+    i_part = (_col(header, 'Компонент', SHEET_BOM)
+              if 'Компонент' in header
+              else _col(header, 'Деталь', SHEET_BOM))
     i_qty = _col(header, 'Кол-во на сборку', SHEET_BOM)
 
     sheet_bom = {}
     broken = set()      # сборки с ошибочными строками — состав не синхронизируем
     for num, row in enumerate(rows[1:], start=2):
         asm_name = str(row[i_asm]).strip() if i_asm < len(row) else ''
-        part_name = str(row[i_part]).strip() if i_part < len(row) else ''
-        if not asm_name or not part_name:
+        comp_name = str(row[i_part]).strip() if i_part < len(row) else ''
+        if not asm_name or not comp_name:
             report.warnings.append(
                 f'«{SHEET_BOM}» строка {num}: не хватает названия сборки '
-                'или детали — строка пропущена.')
+                'или компонента — строка пропущена.')
             continue
         qty = _to_int(row[i_qty] if i_qty < len(row) else None)
         if qty is None or qty < 1:
             report.warnings.append(
-                f'Состав «{asm_name}»: количество для «{part_name}» = '
+                f'Состав «{asm_name}»: количество для «{comp_name}» = '
                 f'«{row[i_qty] if i_qty < len(row) else ""}» — нужно целое '
                 'число не меньше 1, строка пропущена.')
             broken.add(asm_name)
             continue
-        parts_qty = sheet_bom.setdefault(asm_name, {})
-        if part_name in parts_qty:
+        comps_qty = sheet_bom.setdefault(asm_name, {})
+        if comp_name in comps_qty:
             report.warnings.append(
-                f'Деталь «{part_name}» в составе «{asm_name}» встречается '
+                f'Компонент «{comp_name}» в составе «{asm_name}» встречается '
                 'несколько раз — количества сложены.')
-        parts_qty[part_name] = parts_qty.get(part_name, 0) + qty
+        comps_qty[comp_name] = comps_qty.get(comp_name, 0) + qty
 
     part_by_name = {p.name: p for p in s.query(Part).all()}
+    all_asm_by_name = {a.name: a for a in s.query(Assembly).all()}
     for asm_name in sheet_bom:
         if asm_name not in sheet_asm:
             report.warnings.append(
@@ -253,32 +257,43 @@ def _import_bom(s, rows, report, sheet_asm, asm_by_name):
     for name in sheet_asm:
         a = asm_by_name[name]
         wanted = {}
-        for part_name, qty in sheet_bom.get(name, {}).items():
-            p = part_by_name.get(part_name)
-            if not p:
-                report.warnings.append(
-                    f'В составе «{name}» деталь «{part_name}» отсутствует '
-                    f'в листе «{SHEET_PARTS}» — строка пропущена.')
-                broken.add(name)
+        for comp_name, qty in sheet_bom.get(name, {}).items():
+            p = part_by_name.get(comp_name)
+            if p:
+                wanted[('p', p.id)] = qty
                 continue
-            wanted[p.id] = qty
+            child = all_asm_by_name.get(comp_name)
+            if child:
+                wanted[('a', child.id)] = qty
+                child.is_subassembly = True   # вошла в чей-то состав
+                continue
+            report.warnings.append(
+                f'В составе «{name}» компонент «{comp_name}» отсутствует '
+                f'в листе «{SHEET_PARTS}» и в листе «{SHEET_ASM}» — '
+                'строка пропущена.')
+            broken.add(name)
         if name in broken:
             report.warnings.append(
                 f'Состав «{name}» содержит ошибки — существующий состав '
                 'оставлен без изменений.')
             continue
-        existing = {it.part_id: it
-                    for it in s.query(BOMItem).filter_by(
-                        assembly_id=a.id).all()}
-        for part_id, qty in wanted.items():
-            if part_id in existing:
-                if existing[part_id].qty_per_assembly != qty:
-                    existing[part_id].qty_per_assembly = qty
+        existing = {}
+        for it in s.query(BOMItem).filter_by(assembly_id=a.id).all():
+            key = (('p', it.part_id) if it.part_id
+                   else ('a', it.child_assembly_id))
+            existing[key] = it
+        for key, qty in wanted.items():
+            if key in existing:
+                if existing[key].qty_per_assembly != qty:
+                    existing[key].qty_per_assembly = qty
             else:
-                s.add(BOMItem(assembly_id=a.id, part_id=part_id,
-                              qty_per_assembly=qty))
-        for part_id, it in existing.items():
-            if part_id not in wanted:
+                s.add(BOMItem(
+                    assembly_id=a.id,
+                    part_id=key[1] if key[0] == 'p' else None,
+                    child_assembly_id=key[1] if key[0] == 'a' else None,
+                    qty_per_assembly=qty))
+        for key, it in existing.items():
+            if key not in wanted:
                 s.delete(it)
         report.compositions_synced += 1
 
