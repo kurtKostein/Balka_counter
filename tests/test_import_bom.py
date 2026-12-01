@@ -144,3 +144,30 @@ def test_error_in_one_assembly_does_not_block_other(db):
     assert bom_of(db, 'Привод') == {'Вал': 4}
     assert bom_of(db, 'Редуктор') == {'Корпус': 2}
     assert report.compositions_synced == 1
+
+
+def test_imports_subassembly_name_from_export(db):
+    with db() as s:
+        parent = Assembly(name='Привод', planned_qty=1, assembled_qty=0)
+        child = Assembly(name='Узел', planned_qty=1, assembled_qty=0,
+                         is_subassembly=True)
+        s.add_all([parent, child])
+        s.flush()
+        s.add(BOMItem(assembly_id=parent.id, child_assembly_id=child.id,
+                      qty_per_assembly=2))
+        s.commit()
+        child_id = child.id
+
+    data = make_sheets(
+        parts=[],
+        assemblies=[['Привод', '', 1, 0], ['Узел', '', 1, 0]],
+        bom=[['Привод', '⚙ Узел', 5]],
+    )
+    report = import_data.apply_import(data)
+
+    with db() as s:
+        item = s.query(BOMItem).one()
+        assert item.child_assembly_id == child_id
+        assert item.qty_per_assembly == 5
+    assert report.compositions_synced == 2
+    assert not report.warnings

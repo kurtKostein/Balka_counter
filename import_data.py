@@ -262,7 +262,7 @@ def _import_bom(s, rows, report, sheet_asm, asm_by_name):
             if p:
                 wanted[('p', p.id)] = qty
                 continue
-            child = all_asm_by_name.get(comp_name)
+            child = all_asm_by_name.get(comp_name.removeprefix('⚙ '))
             if child:
                 wanted[('a', child.id)] = qty
                 child.is_subassembly = True   # вошла в чей-то состав
