@@ -58,6 +58,26 @@ def test_assembly_assembled_exceeds_planned_rejected(session_factory):
                                   assembled_qty=5))
 
 
+def test_part_negative_difficult_rejected(session_factory):
+    commit_and_expect_integrity_error(session_factory,
+                                      Part(name='Вал', difficult=-1))
+
+
+def test_assembly_negative_difficult_rejected(session_factory):
+    commit_and_expect_integrity_error(
+        session_factory, Assembly(name='Привод', difficult=-1))
+
+
+def test_difficult_defaults_to_zero(session_factory):
+    with session_factory() as s:
+        s.add_all([Part(name='Вал'), Assembly(name='Привод', difficult=4)])
+        s.commit()
+
+    with session_factory() as s:
+        assert s.query(Part).one().difficult == 0
+        assert s.query(Assembly).one().difficult == 4
+
+
 def test_bom_zero_qty_per_assembly_rejected(session_factory):
     with session_factory() as s:
         part = Part(name='Вал', made_qty=0)

@@ -93,6 +93,7 @@ def _import_parts(s, rows, report):
     header = rows[0]
     i_name = _col(header, 'Деталь', SHEET_PARTS)
     i_made = _col(header, 'На складе', SHEET_PARTS)
+    i_difficult = header.index('Сложность') if 'Сложность' in header else None
 
     part_by_name = {p.name: p for p in s.query(Part).all()}
     in_sheet = set()
@@ -115,14 +116,26 @@ def _import_parts(s, rows, report):
                 f'«{row[i_made] if i_made < len(row) else ""}» не является '
                 'неотрицательным числом — строка пропущена.')
             continue
+        difficult = (_to_int(row[i_difficult] if i_difficult < len(row)
+                             else None) if i_difficult is not None else None)
+        if i_difficult is not None and (difficult is None or difficult < 0):
+            report.warnings.append(
+                f'Деталь «{name}»: «Сложность» должна быть целым числом '
+                'не меньше 0 — строка пропущена.')
+            continue
         in_sheet.add(name)
         p = part_by_name.get(name)
         if p:
-            if p.made_qty != made:
+            difficult_changed = (difficult is not None
+                                 and p.difficult != difficult)
+            if p.made_qty != made or difficult_changed:
                 p.made_qty = made
+                if difficult_changed:
+                    p.difficult = difficult
                 report.parts_updated += 1
         else:
-            p = Part(name=name, made_qty=made)
+            p = Part(name=name, made_qty=made,
+                     difficult=difficult if difficult is not None else 0)
             s.add(p)
             s.flush()
             part_by_name[name] = p
@@ -144,6 +157,7 @@ def _import_assemblies(s, rows, report):
     i_type = _col(header, 'Тип', SHEET_ASM)
     i_plan = _col(header, 'План', SHEET_ASM)
     i_done = _col(header, 'Собрано', SHEET_ASM)
+    i_difficult = header.index('Сложность') if 'Сложность' in header else None
 
     sheet_asm = {}
     for num, row in enumerate(rows[1:], start=2):
@@ -177,8 +191,15 @@ def _import_assemblies(s, rows, report):
                                    f'больше плана ({plan}) — строка '
                                    'пропущена.')
             continue
+        difficult = (_to_int(cell(i_difficult))
+                     if i_difficult is not None else None)
+        if i_difficult is not None and (difficult is None or difficult < 0):
+            report.warnings.append(
+                f'Сборка «{name}»: «Сложность» должна быть целым числом '
+                'не меньше 0 — строка пропущена.')
+            continue
         type_name = str(cell(i_type) or '').strip()
-        sheet_asm[name] = (type_name, plan, done)
+        sheet_asm[name] = (type_name, plan, done, difficult)
 
     asm_by_name = {a.name: a for a in s.query(Assembly).all()}
     missing = sorted(set(asm_by_name) - set(sheet_asm))
@@ -186,19 +207,24 @@ def _import_assemblies(s, rows, report):
         report.warnings.append(
             f'В таблице нет {_names(missing)} — эти сборки в базе оставлены '
             'без изменений.')
-    for name, (type_name, plan, done) in sheet_asm.items():
+    for name, (type_name, plan, done, difficult) in sheet_asm.items():
         a = asm_by_name.get(name)
         if a:
             type_id = resolve_type_id(s, type_name)
+            difficult_changed = (difficult is not None
+                                 and a.difficult != difficult)
             if (a.planned_qty != plan or a.assembled_qty != done
-                    or a.type_id != type_id):
+                    or a.type_id != type_id or difficult_changed):
                 a.planned_qty = plan
                 a.assembled_qty = done
                 a.type_id = type_id
+                if difficult_changed:
+                    a.difficult = difficult
                 report.assemblies_updated += 1
         else:
             a = Assembly(name=name, planned_qty=plan,
                          assembled_qty=done,
+                         difficult=difficult if difficult is not None else 0,
                          type_id=resolve_type_id(s, type_name))
             s.add(a)
             s.flush()
