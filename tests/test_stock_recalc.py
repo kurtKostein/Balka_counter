@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from calculations import apply_stock_recalc
+from calculations import apply_bom_qty_recalc, apply_stock_recalc
 from database import Assembly, BOMItem, Base, Part
 
 
@@ -134,3 +134,63 @@ def test_assembly_without_composition_is_noop(session_factory):
         assert s.query(Assembly).filter_by(name='Привод').one() \
                    .assembled_qty == 0
         assert s.query(BOMItem).count() == 0
+
+
+
+def test_bom_qty_increase_consumes_only_assembled(session_factory):
+    seed_drive(session_factory, made_qty=10, qty_per_assembly=2,
+               planned=5, assembled=2)
+    with session_factory() as s:
+        item = s.query(BOMItem).one()
+        assert apply_bom_qty_recalc(item, old_qty=2, new_qty=4) == {}
+        s.commit()
+    assert stock_of(session_factory, 'Вал') == 6  # 10 - (4-2)*2
+
+
+def test_bom_qty_decrease_returns_stock(session_factory):
+    seed_drive(session_factory, made_qty=6, qty_per_assembly=4,
+               planned=5, assembled=2)
+    with session_factory() as s:
+        item = s.query(BOMItem).one()
+        assert apply_bom_qty_recalc(item, old_qty=4, new_qty=2) == {}
+        s.commit()
+    assert stock_of(session_factory, 'Вал') == 10  # 6 + (4-2)*2
+
+
+def test_bom_qty_increase_reports_shortage(session_factory):
+    seed_drive(session_factory, made_qty=3, qty_per_assembly=2,
+               planned=5, assembled=2)
+    with session_factory() as s:
+        item = s.query(BOMItem).one()
+        report = apply_bom_qty_recalc(item, old_qty=2, new_qty=4)
+        s.commit()
+    assert report == {'Вал': 1}
+    assert stock_of(session_factory, 'Вал') == 0
+
+
+def test_bom_qty_change_without_assembled_is_noop(session_factory):
+    seed_drive(session_factory, made_qty=10, qty_per_assembly=2, assembled=0)
+    with session_factory() as s:
+        item = s.query(BOMItem).one()
+        assert apply_bom_qty_recalc(item, old_qty=2, new_qty=5) == {}
+        s.commit()
+    assert stock_of(session_factory, 'Вал') == 10
+
+
+def test_bom_qty_change_recalculates_subassembly_stock(session_factory):
+    with session_factory() as s:
+        child = Assembly(name='Узел', planned_qty=5, assembled_qty=5,
+                         is_subassembly=True)
+        parent = Assembly(name='Привод', planned_qty=4, assembled_qty=2)
+        s.add_all([child, parent])
+        s.flush()
+        s.add(BOMItem(assembly_id=parent.id, child_assembly_id=child.id,
+                      qty_per_assembly=1))
+        s.commit()
+    with session_factory() as s:
+        item = s.query(BOMItem).one()
+        assert apply_bom_qty_recalc(item, old_qty=1, new_qty=2) == {}
+        s.commit()
+    with session_factory() as s:
+        child = s.query(Assembly).filter_by(name='Узел').one()
+        assert child.assembled_qty == 3

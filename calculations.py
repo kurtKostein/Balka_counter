@@ -66,6 +66,22 @@ def parts_stats(session, parts):
 
 
 
+def _consume_component(item, consumed_qty):
+    if item.part_id:
+        stock, name = item.part.made_qty, item.part.name
+    else:
+        stock = item.child_assembly.assembled_qty
+        name = f'подсборка «{item.child_assembly.name}»'
+    new_qty = stock - consumed_qty
+    shortage = max(0, -new_qty)
+    new_qty = max(0, new_qty)
+    if item.part_id:
+        item.part.made_qty = new_qty
+    else:
+        item.child_assembly.assembled_qty = new_qty
+    return name, shortage
+
+
 def apply_stock_recalc(session, assembly, old_assembled, new_assembled):
     """Пересчитывает складские остатки компонентов сборки после изменения
     количества готовых сборок с old_assembled на new_assembled.
@@ -87,20 +103,24 @@ def apply_stock_recalc(session, assembly, old_assembled, new_assembled):
              .all())
     shortages = {}
     for it in items:
-        if it.part_id:
-            stock, name = it.part.made_qty, it.part.name
-        else:
-            stock = it.child_assembly.assembled_qty
-            name = f'подсборка «{it.child_assembly.name}»'
-        new_qty = stock - delta * it.qty_per_assembly
-        if new_qty < 0:
-            shortages[name] = -new_qty
-            new_qty = 0
-        if it.part_id:
-            it.part.made_qty = new_qty
-        else:
-            it.child_assembly.assembled_qty = new_qty
+        name, shortage = _consume_component(
+            it, delta * it.qty_per_assembly)
+        if shortage:
+            shortages[name] = shortage
     return shortages
+
+
+def apply_bom_qty_recalc(item, old_qty, new_qty):
+    """Пересчитывает остаток компонента после изменения его нормы на сборку.
+
+    Разница норм применяется только к уже собранным экземплярам. Возвращает
+    отчёт о нехватке в том же формате, что и apply_stock_recalc."""
+    consumed_qty = ((new_qty - old_qty)
+                    * item.assembly.assembled_qty)
+    if consumed_qty == 0:
+        return {}
+    name, shortage = _consume_component(item, consumed_qty)
+    return {name: shortage} if shortage else {}
 
 
 def assembly_demand(session, assembly):

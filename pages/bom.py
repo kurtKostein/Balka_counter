@@ -1,7 +1,7 @@
 from nicegui import ui
 from sqlalchemy.orm import joinedload
 
-from calculations import assembly_descendants
+from calculations import apply_bom_qty_recalc, assembly_descendants
 from database import Assembly, BOMItem, Part, Session
 from pages.registry import refresh, register
 
@@ -52,6 +52,42 @@ def bom_section():
 register('bom', bom_section.refresh)
 
 
+def ask_bom_qty_recalc(assembly_name, component_name, assembled_qty,
+                       old_qty, new_qty, commit, on_cancel):
+    difference = abs(new_qty - old_qty) * assembled_qty
+    with ui.dialog() as d, ui.card():
+        ui.label(f'Норма для «{component_name}» изменилась: '
+                 f'{old_qty} → {new_qty} шт. на сборку.')
+        ui.label(f'У сборки «{assembly_name}» уже собрано '
+                 f'{assembled_qty} шт.')
+        if new_qty > old_qty:
+            ui.label(f'При пересчёте со склада будет списано ещё '
+                     f'{difference} шт. компонента.')
+        else:
+            ui.label(f'При пересчёте на склад будет возвращено '
+                     f'{difference} шт. компонента.')
+        ui.label('Пересчитать складской остаток?')
+
+        def do_recalc():
+            d.close()
+            commit(recalc=True)
+
+        def keep_stock():
+            d.close()
+            commit(recalc=False)
+
+        def cancel():
+            d.close()
+            on_cancel()
+
+        with ui.row():
+            ui.button('Да, пересчитать', on_click=do_recalc)
+            ui.button('Нет, сохранить без пересчёта',
+                      on_click=keep_stock).props('flat')
+            ui.button('Отмена', on_click=cancel).props('flat')
+    d.open()
+
+
 def edit_assembly_bom_dialog(asm_id):
     """Диалог редактирования состава сборки: весь список компонентов внутри.
 
@@ -84,6 +120,45 @@ def edit_assembly_bom_dialog(asm_id):
     with ui.dialog() as dialog, ui.card():
         ui.label(f'Состав сборки «{asm_name}»').classes('text-lg font-bold')
 
+        def commit_qty(item_id, new_qty, recalc):
+            with Session() as s:
+                item = s.get(BOMItem, item_id)
+                if not item:
+                    return
+                shortages = (apply_bom_qty_recalc(
+                    item, item.qty_per_assembly, new_qty) if recalc else {})
+                item.qty_per_assembly = new_qty
+                s.commit()
+            items_list.refresh()
+            refresh('parts')
+            if recalc and shortages:
+                detail = '; '.join(f'{name}: нехватка {qty} шт.'
+                                   for name, qty in shortages.items())
+                ui.notify('Количество сохранено. Остаток пересчитан: '
+                          + detail + ', остаток обнулён.',
+                          type='warning', multi_line=True)
+            elif recalc:
+                ui.notify('Количество сохранено, остаток пересчитан',
+                          type='positive')
+            else:
+                ui.notify('Количество сохранено', type='positive')
+
+        def request_qty_change(item_id, new_qty):
+            with Session() as s:
+                item = s.get(BOMItem, item_id)
+                if not item:
+                    return
+                old_qty = item.qty_per_assembly
+                assembled_qty = item.assembly.assembled_qty
+                component_name = item.component_name
+            if assembled_qty and old_qty != new_qty:
+                ask_bom_qty_recalc(
+                    asm_name, component_name, assembled_qty, old_qty, new_qty,
+                    lambda recalc: commit_qty(item_id, new_qty, recalc),
+                    items_list.refresh)
+            else:
+                commit_qty(item_id, new_qty, recalc=False)
+
         @ui.refreshable
         def items_list():
             with Session() as s:
@@ -105,16 +180,9 @@ def edit_assembly_bom_dialog(asm_id):
                         if q.value is None or int(q.value) < 1:
                             ui.notify('Количество должно быть не меньше 1',
                                       type='negative')
+                            items_list.refresh()
                         else:
-                            with Session() as s:
-                                item = s.get(BOMItem, item_id)
-                                if item:
-                                    item.qty_per_assembly = int(q.value)
-                                    s.commit()
-                            ui.notify('Количество сохранено',
-                                      type='positive')
-                        items_list.refresh()
-                        refresh('parts')
+                            request_qty_change(item_id, int(q.value))
 
                     qty.on('change', save_qty)
                     ui.button(icon='delete',
@@ -147,19 +215,19 @@ def edit_assembly_bom_dialog(asm_id):
                 existing = (q.filter_by(part_id=cid).first() if kind == 'p'
                             else q.filter_by(child_assembly_id=cid).first())
                 if existing:
-                    existing.qty_per_assembly = int(qty_new.value)
-                    ui.notify('Компонент уже в составе — количество обновлено',
-                              type='positive')
+                    item_id = existing.id
                 else:
                     s.add(BOMItem(
                         assembly_id=asm_id,
                         part_id=cid if kind == 'p' else None,
                         child_assembly_id=cid if kind == 'a' else None,
                         qty_per_assembly=int(qty_new.value)))
+                    s.commit()
                     ui.notify('Компонент добавлен в состав', type='positive')
-                s.commit()
-            items_list.refresh()
-            refresh('parts')
+                    items_list.refresh()
+                    refresh('parts')
+                    return
+            request_qty_change(item_id, int(qty_new.value))
 
         with ui.row().classes('items-center w-full'):
             sel = ui.select(comp_opts, label='Компонент (⚙ — подсборка)'
