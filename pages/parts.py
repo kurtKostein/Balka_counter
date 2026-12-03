@@ -24,8 +24,8 @@ def parts_table():
         } for p in parts]
 
     columns = [
+        {'name': 'difficult', 'label': 'Ψ', 'field': 'difficult'},
         {'name': 'name', 'label': 'Деталь', 'field': 'name', 'align': 'left'},
-        {'name': 'difficult', 'label': 'Сложность', 'field': 'difficult'},
         {'name': 'demand', 'label': 'Нужно всего', 'field': 'demand'},
         {'name': 'demand_rem', 'label': 'На несобранные', 'field': 'demand_rem'},
         {'name': 'made', 'label': 'На складе', 'field': 'made'},

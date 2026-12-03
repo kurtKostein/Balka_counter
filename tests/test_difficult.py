@@ -11,7 +11,7 @@ from sqlalchemy.orm import sessionmaker
 import export
 import import_data
 from database import Assembly, Base, BOMItem, Part
-from pages import assemblies, parts
+from pages import assemblies, bom, parts
 
 
 @pytest.fixture()
@@ -42,6 +42,9 @@ def test_part_difficult_table_and_dialog(db, monkeypatch):
         async with user_simulation(root=page) as user:
             await user.open('/')
             table = next(iter(user.find(kind=ui.table).elements))
+            assert [column['name'] for column in table.columns[:2]] == [
+                'difficult', 'name']
+            assert table.columns[0]['label'] == 'Ψ'
             assert table.rows[0]['difficult'] == 2
 
             user.find(kind=ui.table).trigger(
@@ -54,6 +57,9 @@ def test_part_difficult_table_and_dialog(db, monkeypatch):
             with db() as s:
                 assert s.get(Part, part_id).difficult == 7
             table = next(iter(user.find(kind=ui.table).elements))
+            assert [column['name'] for column in table.columns[:2]] == [
+                'difficult', 'name']
+            assert table.columns[0]['label'] == 'Ψ'
             assert table.rows[0]['difficult'] == 7
 
             user.find(kind=ui.table).trigger(
@@ -86,6 +92,9 @@ def test_assembly_difficult_table_and_dialog(db, monkeypatch):
         async with user_simulation(root=page) as user:
             await user.open('/')
             table = next(iter(user.find(kind=ui.table).elements))
+            assert [column['name'] for column in table.columns[:2]] == [
+                'difficult', 'name']
+            assert table.columns[0]['label'] == 'Ψ'
             assert table.rows[0]['difficult'] == 3
 
             user.find(kind=ui.table).trigger(
@@ -98,6 +107,9 @@ def test_assembly_difficult_table_and_dialog(db, monkeypatch):
             with db() as s:
                 assert s.get(Assembly, assembly_id).difficult == 5
             table = next(iter(user.find(kind=ui.table).elements))
+            assert [column['name'] for column in table.columns[:2]] == [
+                'difficult', 'name']
+            assert table.columns[0]['label'] == 'Ψ'
             assert table.rows[0]['difficult'] == 5
 
             user.find(kind=ui.table).trigger(
@@ -110,6 +122,91 @@ def test_assembly_difficult_table_and_dialog(db, monkeypatch):
                 await asyncio.sleep(0)
                 with db() as s:
                     assert s.get(Assembly, assembly_id).difficult == 5
+
+    asyncio.run(scenario())
+
+
+def test_bom_difficult_column_sums_components_with_qty(db, monkeypatch):
+    monkeypatch.setattr(bom, 'Session', db)
+    with db() as s:
+        part = Part(name='Вал', difficult=2)
+        bolt = Part(name='Болт', difficult=1)
+        child = Assembly(name='Узел', planned_qty=1, difficult=5,
+                         is_subassembly=True)
+        parent = Assembly(name='Привод', planned_qty=1, difficult=3)
+        s.add_all([part, bolt, child, parent])
+        s.flush()
+        s.add_all([
+            BOMItem(assembly_id=parent.id, part_id=part.id,
+                    qty_per_assembly=4),
+            BOMItem(assembly_id=child.id, part_id=bolt.id,
+                    qty_per_assembly=2),
+            BOMItem(assembly_id=parent.id, child_assembly_id=child.id,
+                    qty_per_assembly=2),
+        ])
+        s.commit()
+        parent_id = parent.id
+
+    def page():
+        bom.bom_section()
+
+    async def scenario():
+        async with user_simulation(root=page) as user:
+            await user.open('/')
+            table = next(iter(user.find(kind=ui.table).elements))
+            assert [column['name'] for column in table.columns[:2]] == [
+                'difficult', 'assembly']
+            assert table.columns[0]['label'] == 'Ψ'
+            expected = 3 + 2 * 4 + 2 * (5 + 1 * 2)
+            assert table.rows[0]['difficult'] == expected
+
+    asyncio.run(scenario())
+
+
+def test_bom_dialog_shows_component_difficult_and_total(db, monkeypatch):
+    monkeypatch.setattr(bom, 'Session', db)
+    with db() as s:
+        part = Part(name='Вал', difficult=2)
+        bolt = Part(name='Болт', difficult=1)
+        child = Assembly(name='Узел', planned_qty=1, difficult=5,
+                         is_subassembly=True)
+        parent = Assembly(name='Привод', planned_qty=1, difficult=3)
+        s.add_all([part, bolt, child, parent])
+        s.flush()
+        s.add_all([
+            BOMItem(assembly_id=parent.id, part_id=part.id,
+                    qty_per_assembly=4),
+            BOMItem(assembly_id=child.id, part_id=bolt.id,
+                    qty_per_assembly=2),
+            BOMItem(assembly_id=parent.id, child_assembly_id=child.id,
+                    qty_per_assembly=2),
+        ])
+        s.commit()
+        parent_id = parent.id
+
+    def page():
+        bom.bom_section()
+
+    async def scenario():
+        async with user_simulation(root=page) as user:
+            await user.open('/')
+            user.find(kind=ui.table).trigger(
+                'rowClick', [None, {'asm_id': parent_id}])
+            await user.should_see('Состав сборки «Привод»')
+            labels = [element.text
+                      for element in user.find(kind=ui.label).elements]
+            assert 'Ψ 8' in labels
+            assert 'Ψ 7' in labels
+            assert 'Ψ 25' in labels
+
+            quantity = number_with(user, 4)
+            quantity.value = 5
+            user.find(kind=ui.number).trigger('change')
+            await asyncio.sleep(0)
+            labels = [element.text
+                      for element in user.find(kind=ui.label).elements]
+            assert 'Ψ 10' in labels
+            assert 'Ψ 27' in labels
 
     asyncio.run(scenario())
 

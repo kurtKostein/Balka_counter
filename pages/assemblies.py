@@ -19,8 +19,8 @@ def assemblies_table():
         } for a in asm]
 
     columns = [
+        {'name': 'difficult', 'label': 'Ψ', 'field': 'difficult'},
         {'name': 'name', 'label': 'Сборка', 'field': 'name', 'align': 'left'},
-        {'name': 'difficult', 'label': 'Сложность', 'field': 'difficult'},
         {'name': 'type', 'label': 'Тип', 'field': 'type', 'align': 'left'},
         {'name': 'plan', 'label': 'План', 'field': 'plan'},
         {'name': 'done', 'label': 'Собрано', 'field': 'done'},
