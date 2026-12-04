@@ -20,10 +20,15 @@ def _enable_sqlite_foreign_keys(dbapi_conn, _):
 
 class Part(Base):
     __tablename__ = "parts"
-    __table_args__ = (CheckConstraint("made_qty >= 0"),)
+    __table_args__ = (
+        CheckConstraint("made_qty >= 0"),
+        CheckConstraint("difficult >= 0"),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String, unique=True)
     made_qty: Mapped[int] = mapped_column(Integer, default=0)   # на складе
+    difficult: Mapped[int] = mapped_column(Integer, default=0,
+                                           server_default='0')
 
 
 class AssemblyType(Base):
@@ -38,11 +43,14 @@ class Assembly(Base):
         CheckConstraint("planned_qty >= 0"),
         CheckConstraint("assembled_qty >= 0"),
         CheckConstraint("assembled_qty <= planned_qty"),
+        CheckConstraint("difficult >= 0"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String, unique=True)
     planned_qty: Mapped[int] = mapped_column(Integer, default=1)
     assembled_qty: Mapped[int] = mapped_column(Integer, default=0)  # собрано
+    difficult: Mapped[int] = mapped_column(Integer, default=0,
+                                           server_default='0')
     is_subassembly: Mapped[bool] = mapped_column(Boolean, default=False)
     type_id: Mapped[int | None] = mapped_column(
         ForeignKey("assembly_types.id"), nullable=True)

@@ -123,6 +123,29 @@ def apply_bom_qty_recalc(item, old_qty, new_qty):
     return {name: shortage} if shortage else {}
 
 
+def assembly_difficult(session, assembly, seen=None):
+    """Суммарная сложность сборки с учётом вложенных компонентов.
+
+    Складность детали учитывается один раз на единицу количества,
+    сложность подсборки — рекурсивно: её собственная сложность плюс
+    вложенные компоненты. Циклы в данных не зацикливают расчёт."""
+    if assembly.id in (seen or set()):
+        return 0
+    seen = {*(seen or set()), assembly.id}
+    items = (session.query(BOMItem)
+             .filter_by(assembly_id=assembly.id)
+             .options(joinedload(BOMItem.part),
+                      joinedload(BOMItem.child_assembly))
+             .all())
+    total = assembly.difficult
+    for item in items:
+        component = (item.part.difficult if item.part_id
+                     else assembly_difficult(session,
+                                             item.child_assembly, seen))
+        total += item.qty_per_assembly * component
+    return total
+
+
 def assembly_demand(session, assembly):
     """Сколько таких сборок требуют родительские сборки по их планам.
 

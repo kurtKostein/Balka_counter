@@ -1,7 +1,8 @@
 from nicegui import ui
 from sqlalchemy.orm import joinedload
 
-from calculations import apply_bom_qty_recalc, assembly_descendants
+from calculations import (apply_bom_qty_recalc, assembly_descendants,
+                          assembly_difficult)
 from database import Assembly, BOMItem, Part, Session
 from pages.registry import refresh, register
 
@@ -23,12 +24,13 @@ def bom_section():
                 .options(joinedload(BOMItem.part),
                          joinedload(BOMItem.child_assembly)).all(),
                 key=_item_label)
+            difficult = assembly_difficult(s, a)
             comp = ', '.join(f'{_item_label(it)} {it.qty_per_assembly}шт.'
                              for it in items) or '—'
             asm_label = (f'{a.name} · {a.asm_type.name}'
                          if a.asm_type else a.name)
-            rows.append({'asm_id': a.id, 'assembly': asm_label,
-                         'parts': comp})
+            rows.append({'asm_id': a.id, 'difficult': difficult,
+                         'assembly': asm_label, 'parts': comp})
 
     if not rows:
         ui.label('Сначала добавьте сборки на вкладке «Сборки».').classes(
@@ -36,6 +38,7 @@ def bom_section():
         return
 
     columns = [
+        {'name': 'difficult', 'label': 'Ψ', 'field': 'difficult'},
         {'name': 'assembly', 'label': 'Сборка', 'field': 'assembly',
          'align': 'left'},
         {'name': 'parts', 'label': 'Детали', 'field': 'parts',
@@ -162,17 +165,30 @@ def edit_assembly_bom_dialog(asm_id):
         @ui.refreshable
         def items_list():
             with Session() as s:
+                assembly = s.get(Assembly, asm_id)
                 items = sorted(
                     s.query(BOMItem).filter_by(assembly_id=asm_id)
                     .options(joinedload(BOMItem.part),
                              joinedload(BOMItem.child_assembly)).all(),
                     key=_item_label)
+                component_difficults = {}
+                total = assembly.difficult if assembly else 0
+                for it in items:
+                    difficult = (it.part.difficult if it.part_id
+                                 else assembly_difficult(
+                                     s, it.child_assembly))
+                    component_difficults[it.id] = (
+                        difficult * it.qty_per_assembly if it.part_id
+                        else difficult)
+                    total += it.qty_per_assembly * difficult
             if not items:
                 ui.label('Состав пуст — добавьте компоненты ниже.').classes(
                     'text-gray-500')
             for it in items:
                 with ui.row().classes('items-center w-full'):
                     ui.label(_item_label(it)).classes('w-48')
+                    ui.label(f'Ψ {component_difficults[it.id]}').classes(
+                        'w-16')
                     qty = ui.number(value=it.qty_per_assembly, min=1,
                                     format='%d').classes('w-24')
 
@@ -188,6 +204,10 @@ def edit_assembly_bom_dialog(asm_id):
                     ui.button(icon='delete',
                               on_click=lambda _, i=it.id: del_item(i)
                               ).props('flat dense color=negative')
+            ui.separator()
+            with ui.row().classes('items-center justify-between w-full'):
+                ui.label('Итого').classes('font-bold')
+                ui.label(f'Ψ {total}').classes('font-bold')
 
         def del_item(item_id):
             with Session() as s:

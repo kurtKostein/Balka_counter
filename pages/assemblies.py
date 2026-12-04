@@ -12,12 +12,14 @@ def assemblies_table():
         asm = s.query(Assembly).order_by(Assembly.name).all()
         rows = [{
             'id': a.id, 'name': a.name,
+            'difficult': a.difficult,
             'type': a.asm_type.name if a.asm_type else '—',
             'plan': a.planned_qty,
             'done': a.assembled_qty, 'remaining': a.remaining,
         } for a in asm]
 
     columns = [
+        {'name': 'difficult', 'label': 'Ψ', 'field': 'difficult'},
         {'name': 'name', 'label': 'Сборка', 'field': 'name', 'align': 'left'},
         {'name': 'type', 'label': 'Тип', 'field': 'type', 'align': 'left'},
         {'name': 'plan', 'label': 'План', 'field': 'plan'},
@@ -38,6 +40,7 @@ def edit_assembly_dialog(asm_id=None):
         name_val = a.name if a else ''
         plan_val = a.planned_qty if a else 1
         done_val = a.assembled_qty if a else 0
+        difficult_val = a.difficult if a else 0
         type_val = a.type_id if a else None
         sub_val = a.is_subassembly if a else False
         type_opts = {t.id: t.name
@@ -49,6 +52,8 @@ def edit_assembly_dialog(asm_id=None):
         name = ui.input('Название', value=name_val)
         plan = ui.number('План (шт.)', value=plan_val, min=0, format='%d')
         done = ui.number('Собрано (шт.)', value=done_val, min=0, format='%d')
+        difficult = ui.number('Сложность', value=difficult_val, min=0, step=1,
+                              format='%d')
         sel_type = ui.select(type_opts, label='Тип (необязательно)',
                              value=type_val).classes('w-full')
         cb_sub = ui.checkbox(
@@ -69,6 +74,11 @@ def edit_assembly_dialog(asm_id=None):
                 return
             if d_val > p_val:
                 ui.notify('«Собрано» не может превышать план', type='negative')
+                return
+            if (difficult.value is None or difficult.value < 0
+                    or int(difficult.value) != difficult.value):
+                ui.notify('«Сложность» должна быть целым числом не меньше 0',
+                          type='negative')
                 return
             with Session() as s:
                 dup = s.query(Assembly).filter(
@@ -104,6 +114,7 @@ def edit_assembly_dialog(asm_id=None):
                 a.name = new_name
                 a.planned_qty = p_val
                 a.assembled_qty = d_val
+                a.difficult = int(difficult.value)
                 a.type_id = resolve_type_id(s, sel_type.value)
                 a.is_subassembly = bool(cb_sub.value)
                 if not asm_id:

@@ -19,20 +19,22 @@ def build_export_data():
     with Session() as s:
         parts = s.query(Part).order_by(Part.name).all()
         stats = parts_stats(s, parts)
-        parts_rows = [['Деталь', 'Нужно всего', 'На несобранные', 'На складе',
-                       'В сборках', 'Изготовлено всего', 'Осталось', 'Статус']]
+        parts_rows = [['Деталь', 'Сложность', 'Нужно всего',
+                       'На несобранные', 'На складе', 'В сборках',
+                       'Изготовлено всего', 'Осталось', 'Статус']]
         for p in parts:
             st = stats[p.id]
             parts_rows.append([
-                p.name, st['demand'], st['demand_rem'],
+                p.name, p.difficult, st['demand'], st['demand_rem'],
                 p.made_qty, st['in_asm'], st['total_made'],
                 st['to_make'], st['status'],
             ])
 
         asm = s.query(Assembly).order_by(Assembly.name).all()
-        asm_rows = [['Сборка', 'Тип', 'План', 'Собрано', 'Осталось']]
+        asm_rows = [['Сборка', 'Сложность', 'Тип', 'План', 'Собрано',
+                     'Осталось']]
         for a in asm:
-            asm_rows.append([a.name,
+            asm_rows.append([a.name, a.difficult,
                              a.asm_type.name if a.asm_type else '',
                              a.planned_qty, a.assembled_qty, a.remaining])
 

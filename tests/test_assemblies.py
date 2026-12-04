@@ -19,7 +19,7 @@ def test_subassembly_ui_has_no_parent_demand_controls(monkeypatch, tmp_path):
 
     with session_factory() as session:
         child = Assembly(name='Укос', planned_qty=52, assembled_qty=28,
-                         is_subassembly=True)
+                         difficult=3, is_subassembly=True)
         parent = Assembly(name='Балка', planned_qty=52)
         session.add_all([child, parent])
         session.flush()
@@ -36,9 +36,11 @@ def test_subassembly_ui_has_no_parent_demand_controls(monkeypatch, tmp_path):
             await user.open('/')
             table = next(iter(user.find(kind=ui.table).elements))
             column_names = {column['name'] for column in table.columns}
-            assert column_names == {'name', 'type', 'plan', 'done', 'remaining'}
+            assert column_names == {'name', 'difficult', 'type', 'plan',
+                                    'done', 'remaining'}
             child_row = next(row for row in table.rows
                              if row['id'] == child_id)
+            assert child_row['difficult'] == 3
             assert child_row['remaining'] == 24
 
             user.find(kind=ui.table).trigger(

@@ -13,6 +13,7 @@ def parts_table():
         rows = [{
             'id': p.id,
             'name': p.name,
+            'difficult': p.difficult,
             'demand': stats[p.id]['demand'],
             'demand_rem': stats[p.id]['demand_rem'],
             'made': p.made_qty,
@@ -23,6 +24,7 @@ def parts_table():
         } for p in parts]
 
     columns = [
+        {'name': 'difficult', 'label': 'Ψ', 'field': 'difficult'},
         {'name': 'name', 'label': 'Деталь', 'field': 'name', 'align': 'left'},
         {'name': 'demand', 'label': 'Нужно всего', 'field': 'demand'},
         {'name': 'demand_rem', 'label': 'На несобранные', 'field': 'demand_rem'},
@@ -46,11 +48,14 @@ def edit_part_dialog(part_id=None):
         part = s.get(Part, part_id) if part_id else None
         name_val = part.name if part else ''
         made_val = part.made_qty if part else 0
+        difficult_val = part.difficult if part else 0
 
     with ui.dialog() as dialog, ui.card():
         ui.label('Редактировать деталь' if part_id else 'Новая деталь')
         name = ui.input('Название', value=name_val)
         made = ui.number('На складе (шт.)', value=made_val, min=0, format='%d')
+        difficult = ui.number('Сложность', value=difficult_val, min=0, step=1,
+                              format='%d')
 
         def save():
             new_name = (name.value or '').strip()
@@ -60,6 +65,11 @@ def edit_part_dialog(part_id=None):
                 return
             if made.value is None or int(made.value) < 0:
                 ui.notify('«На складе» не может быть отрицательным',
+                          type='negative')
+                return
+            if (difficult.value is None or difficult.value < 0
+                    or int(difficult.value) != difficult.value):
+                ui.notify('«Сложность» должна быть целым числом не меньше 0',
                           type='negative')
                 return
             with Session() as s:
@@ -72,6 +82,7 @@ def edit_part_dialog(part_id=None):
                 p = s.get(Part, part_id) if part_id else Part()
                 p.name = new_name
                 p.made_qty = int(made.value or 0)
+                p.difficult = int(difficult.value)
                 if not part_id:
                     s.add(p)
                 s.commit()
