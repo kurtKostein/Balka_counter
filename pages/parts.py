@@ -88,7 +88,7 @@ def edit_part_dialog(part_id=None):
                 s.commit()
             dialog.close()
             parts_table.refresh()
-            refresh('assemblies', 'bom')
+            refresh('assemblies', 'bom', 'dynamics')
 
         with ui.row():
             ui.button('Сохранить', on_click=save)
@@ -122,7 +122,7 @@ def confirm_delete_part(part_id, parent_dialog=None):
             if parent_dialog:
                 parent_dialog.close()
             parts_table.refresh()
-            refresh('bom')
+            refresh('bom', 'dynamics')
             ui.notify(f'Деталь «{name}» удалена', type='positive')
 
         with ui.row():

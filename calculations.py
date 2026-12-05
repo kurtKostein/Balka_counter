@@ -31,6 +31,13 @@ def part_total_made(session, part):
     return part.made_qty + part_in_assembled(session, part)
 
 
+def completion_percent(done, total):
+    """Процент выполнения от 0 до 100; нулевой план считается выполненным."""
+    if total <= 0:
+        return 100
+    return max(0, min(100, round(done * 100 / total)))
+
+
 def parts_stats(session, parts):
     """Все показатели деталей одним запросом: составы со сборками
     загружаются сразу для всего списка. Возвращает {part_id: {...}}."""

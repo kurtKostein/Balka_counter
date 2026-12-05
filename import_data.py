@@ -388,7 +388,7 @@ async def _run_import():
                   close_button='OK')
         return
     n.dismiss()
-    refresh('parts', 'assemblies', 'bom')
+    refresh('parts', 'assemblies', 'bom', 'dynamics')
     _show_report(report)
 
 

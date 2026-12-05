@@ -5,6 +5,7 @@ from import_data import do_import
 from pages.assemblies import (assemblies_table, edit_assembly_dialog,
                               manage_types_dialog)
 from pages.bom import bom_section
+from pages.dynamics import dynamics_section
 from pages.parts import edit_part_dialog, parts_table
 
 
@@ -30,6 +31,7 @@ def main_page():
         t_parts = ui.tab('Детали')
         t_asm = ui.tab('Сборки')
         t_bom = ui.tab('Состав сборок')
+        t_dyn = ui.tab('Динамика')
 
     with ui.tab_panels(tabs, value=t_parts).classes('w-full'):
         with ui.tab_panel(t_parts):
@@ -43,6 +45,8 @@ def main_page():
             assemblies_table()
         with ui.tab_panel(t_bom):
             bom_section()
+        with ui.tab_panel(t_dyn):
+            dynamics_section()
 
 
 ui.run(title='Сборки и детали', reload=False)

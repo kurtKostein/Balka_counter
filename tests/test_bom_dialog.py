@@ -18,6 +18,7 @@ def test_bom_dialog_stays_open_until_done(monkeypatch, tmp_path):
     session_factory = sessionmaker(bind=engine)
     monkeypatch.setattr(bom, 'Session', session_factory)
     monkeypatch.setitem(refreshers, 'parts', lambda: None)
+    monkeypatch.setitem(refreshers, 'dynamics', lambda: None)
 
     with session_factory() as session:
         shaft = Part(name='Вал')
@@ -79,6 +80,7 @@ def test_bom_qty_change_prompts_for_stock_recalc(monkeypatch, tmp_path):
     session_factory = sessionmaker(bind=engine)
     monkeypatch.setattr(bom, 'Session', session_factory)
     monkeypatch.setitem(refreshers, 'parts', lambda: None)
+    monkeypatch.setitem(refreshers, 'dynamics', lambda: None)
 
     with session_factory() as session:
         shaft = Part(name='Вал', made_qty=10)

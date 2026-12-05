@@ -134,7 +134,7 @@ def edit_assembly_dialog(asm_id=None):
                 else:
                     ui.notify('Остатки деталей пересчитаны', type='positive')
             assemblies_table.refresh()
-            refresh('parts', 'bom')
+            refresh('parts', 'bom', 'dynamics')
 
         with ui.row():
             ui.button('Сохранить', on_click=save)
@@ -195,7 +195,7 @@ def confirm_delete_assembly(asm_id, parent_dialog=None):
             if parent_dialog:
                 parent_dialog.close()
             assemblies_table.refresh()
-            refresh('parts', 'bom')
+            refresh('parts', 'bom', 'dynamics')
             ui.notify(f'Сборка «{name}» удалена', type='positive')
 
         with ui.row():
@@ -241,7 +241,7 @@ def manage_types_dialog():
                                 s.commit()
                         ui.notify('Тип переименован', type='positive')
                         types_list.refresh()
-                        refresh('assemblies', 'bom')
+                        refresh('assemblies', 'bom', 'dynamics')
 
                     inp.on('change', rename)
                     ui.button(icon='delete',
@@ -271,7 +271,7 @@ def manage_types_dialog():
                         s.commit()
                     d.close()
                     types_list.refresh()
-                    refresh('assemblies', 'bom')
+                    refresh('assemblies', 'bom', 'dynamics')
                     ui.notify(f'Тип «{tname}» удалён', type='positive')
 
                 with ui.row():

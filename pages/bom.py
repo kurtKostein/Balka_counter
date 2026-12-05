@@ -133,7 +133,7 @@ def edit_assembly_bom_dialog(asm_id):
                 item.qty_per_assembly = new_qty
                 s.commit()
             items_list.refresh()
-            refresh('parts')
+            refresh('parts', 'dynamics')
             if recalc and shortages:
                 detail = '; '.join(f'{name}: нехватка {qty} шт.'
                                    for name, qty in shortages.items())
@@ -216,7 +216,7 @@ def edit_assembly_bom_dialog(asm_id):
                     s.delete(it)
                     s.commit()
             items_list.refresh()
-            refresh('parts')
+            refresh('parts', 'dynamics')
 
         items_list()
 
@@ -245,7 +245,7 @@ def edit_assembly_bom_dialog(asm_id):
                     s.commit()
                     ui.notify('Компонент добавлен в состав', type='positive')
                     items_list.refresh()
-                    refresh('parts')
+                    refresh('parts', 'dynamics')
                     return
             request_qty_change(item_id, int(qty_new.value))
 
