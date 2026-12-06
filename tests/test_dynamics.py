@@ -63,6 +63,12 @@ def test_dynamics_shows_summary_and_item_progress(db, monkeypatch):
             assert '16 / 30' in labels
             assert '13%' in labels
             assert '2 / 15' in labels
+            assert 'Вал' not in labels
+            assert 'Привод' not in labels
+            user.find(marker='detail-parts').click()
+            user.find(marker='detail-assemblies').click()
+            labels = [element.text
+                      for element in user.find(kind=ui.label).elements]
             assert 'Вал' in labels
             assert '55%' in labels
             assert '11 / 20' in labels

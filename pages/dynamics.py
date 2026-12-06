@@ -5,12 +5,29 @@ from database import Assembly, Part, Session
 from pages.registry import register
 
 
-def _summary_card(title, rows):
+def _summary_card(title, rows, dialog_title, key):
     done = sum(row['done'] for row in rows)
     total = sum(row['total'] for row in rows)
     percent = completion_percent(done, total)
+    with ui.dialog() as dialog, \
+            ui.card().classes('w-[36rem] max-w-full max-h-[80vh]'):
+        with ui.row().classes('items-center w-full'):
+            ui.label(dialog_title).classes('text-lg font-bold grow')
+            ui.button(icon='close', on_click=dialog.close).props(
+                'flat dense round')
+        content = ui.column().classes('w-full gap-2 overflow-auto')
+
+    def open_detail():
+        content.clear()
+        with content:
+            _progress_rows(rows)
+        dialog.open()
+
     with ui.card().classes('grow'):
-        ui.label(title).classes('text-lg font-bold')
+        with ui.row().classes('items-center w-full'):
+            ui.label(title).classes('text-lg font-bold grow')
+            ui.button('Детализация', on_click=open_detail).props(
+                'flat dense').mark(f'detail-{key}')
         with ui.row().classes('items-center w-full gap-3'):
             ui.linear_progress(value=percent / 100,
                                show_value=False).classes('grow')
@@ -18,8 +35,7 @@ def _summary_card(title, rows):
         ui.label(f'{done} / {total}').classes('text-sm text-gray-500')
 
 
-def _progress_block(title, rows):
-    ui.label(title).classes('text-lg font-bold')
+def _progress_rows(rows):
     if not rows:
         ui.label('Нет данных').classes('text-gray-500')
         return
@@ -55,14 +71,8 @@ def dynamics_section():
         } for a in assemblies]
 
     with ui.row().classes('w-full gap-4'):
-        _summary_card('Детали — всего', part_rows)
-        _summary_card('Сборки — всего', assembly_rows)
-
-    with ui.row().classes('w-full items-start gap-8'):
-        with ui.column().classes('grow gap-2'):
-            _progress_block('Детали', part_rows)
-        with ui.column().classes('grow gap-2'):
-            _progress_block('Сборки', assembly_rows)
+        _summary_card('Детали — всего', part_rows, 'Детали', 'parts')
+        _summary_card('Сборки — всего', assembly_rows, 'Сборки', 'assemblies')
 
 
 register('dynamics', dynamics_section.refresh)
