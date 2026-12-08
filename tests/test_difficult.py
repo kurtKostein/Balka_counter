@@ -26,7 +26,65 @@ def number_with(user, value):
                 if element.value == value)
 
 
-def test_part_difficult_table_and_dialog(db, monkeypatch):
+def test_part_inline_numbers_layout(db, monkeypatch):
+    monkeypatch.setattr(parts, 'Session', db)
+    monkeypatch.setattr(parts, 'refresh', lambda *names: None)
+    with db() as s:
+        part = Part(name='Вал', made_qty=3, difficult=2)
+        assembly = Assembly(name='Привод', planned_qty=5, assembled_qty=2)
+        s.add_all([part, assembly])
+        s.flush()
+        s.add(BOMItem(assembly_id=assembly.id, part_id=part.id,
+                      qty_per_assembly=3))
+        s.commit()
+        part_id = part.id
+
+    def page():
+        parts.parts_table()
+
+    async def scenario():
+        async with user_simulation(root=page) as user:
+            await user.open('/')
+            table = next(iter(user.find(kind=ui.table).elements))
+            assert [column['name'] for column in table.columns] == [
+                'difficult', 'name', 'made', 'progress', 'in_asm', 'status']
+            assert table.columns[2]['label'] == 'На складе'
+            assert table.columns[3]['label'] == 'План / Готово / Осталось'
+            assert table.columns[3]['align'] == 'left'
+            assert table.rows[0]['progress'] == '15 / 9 / 6'
+            assert table.rows[0]['progress_percent'] == 60
+            assert {'body-cell-made', 'body-cell-difficult',
+                    'body-cell-progress'} <= set(table.slots)
+
+            user.find(kind=ui.table).trigger('update-made', [part_id, '7'])
+            await asyncio.sleep(0)
+            with db() as s:
+                assert s.get(Part, part_id).made_qty == 7
+            table = next(iter(user.find(kind=ui.table).elements))
+            assert table.rows[0]['made'] == 7
+            assert table.rows[0]['progress'] == '15 / 13 / 2'
+            assert table.rows[0]['progress_percent'] == 87
+
+            user.find(kind=ui.table).trigger(
+                'update-difficult', [part_id, '7'])
+            await asyncio.sleep(0)
+            with db() as s:
+                assert s.get(Part, part_id).difficult == 7
+            table = next(iter(user.find(kind=ui.table).elements))
+            assert table.rows[0]['difficult'] == 7
+
+            for invalid in ('2.5', '-1', ''):
+                user.find(kind=ui.table).trigger(
+                    'update-difficult', [part_id, invalid])
+                await asyncio.sleep(0)
+                with db() as s:
+                    assert s.get(Part, part_id).difficult == 7
+            await user.should_not_see('Редактировать деталь')
+
+    asyncio.run(scenario())
+
+
+def test_part_difficult_dialog(db, monkeypatch):
     monkeypatch.setattr(parts, 'Session', db)
     monkeypatch.setattr(parts, 'refresh', lambda *names: None)
     with db() as s:
@@ -41,12 +99,6 @@ def test_part_difficult_table_and_dialog(db, monkeypatch):
     async def scenario():
         async with user_simulation(root=page) as user:
             await user.open('/')
-            table = next(iter(user.find(kind=ui.table).elements))
-            assert [column['name'] for column in table.columns[:2]] == [
-                'difficult', 'name']
-            assert table.columns[0]['label'] == 'Ψ'
-            assert table.rows[0]['difficult'] == 2
-
             user.find(kind=ui.table).trigger(
                 'rowClick', [None, {'id': part_id}])
             await user.should_see('Редактировать деталь')
@@ -57,9 +109,6 @@ def test_part_difficult_table_and_dialog(db, monkeypatch):
             with db() as s:
                 assert s.get(Part, part_id).difficult == 7
             table = next(iter(user.find(kind=ui.table).elements))
-            assert [column['name'] for column in table.columns[:2]] == [
-                'difficult', 'name']
-            assert table.columns[0]['label'] == 'Ψ'
             assert table.rows[0]['difficult'] == 7
 
             user.find(kind=ui.table).trigger(

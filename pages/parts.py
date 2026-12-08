@@ -1,8 +1,17 @@
 from nicegui import ui
 
-from calculations import parts_stats
+from calculations import completion_percent, parts_stats
 from database import BOMItem, Part, Session
 from pages.registry import refresh, register
+
+
+ui.add_css('''
+    .parts-table thead th { text-align: left; }
+    .parts-table .progress-cell {
+        background: linear-gradient(to right, rgba(76, 175, 80, 0.28)
+            var(--progress), transparent var(--progress));
+    }
+''', shared=True)
 
 
 @ui.refreshable
@@ -14,33 +23,74 @@ def parts_table():
             'id': p.id,
             'name': p.name,
             'difficult': p.difficult,
-            'demand': stats[p.id]['demand'],
-            'demand_rem': stats[p.id]['demand_rem'],
             'made': p.made_qty,
+            'progress': (f"{stats[p.id]['demand']} / "
+                         f"{stats[p.id]['total_made']} / "
+                         f"{stats[p.id]['to_make']}"),
+            'progress_percent': completion_percent(
+                stats[p.id]['total_made'], stats[p.id]['demand']),
             'in_asm': stats[p.id]['in_asm'],
-            'total_made': stats[p.id]['total_made'],
-            'to_make': stats[p.id]['to_make'],
             'status': stats[p.id]['status'],
         } for p in parts]
 
     columns = [
         {'name': 'difficult', 'label': 'Ψ', 'field': 'difficult'},
         {'name': 'name', 'label': 'Деталь', 'field': 'name', 'align': 'left'},
-        {'name': 'demand', 'label': 'Нужно всего', 'field': 'demand'},
-        {'name': 'demand_rem', 'label': 'На несобранные', 'field': 'demand_rem'},
         {'name': 'made', 'label': 'На складе', 'field': 'made'},
+        {'name': 'progress', 'label': 'План / Готово / Осталось',
+         'field': 'progress', 'align': 'left'},
         {'name': 'in_asm', 'label': 'В сборках', 'field': 'in_asm'},
-        {'name': 'total_made', 'label': 'Изготовлено всего',
-         'field': 'total_made'},
-        {'name': 'to_make', 'label': 'Осталось', 'field': 'to_make'},
         {'name': 'status', 'label': 'Статус', 'field': 'status'},
     ]
-    table = ui.table(columns=columns, rows=rows, row_key='id').classes('w-full')
+    table = (ui.table(columns=columns, rows=rows, row_key='id')
+             .classes('w-full parts-table'))
+    for field, event in [('made', 'update-made'),
+                         ('difficult', 'update-difficult')]:
+        table.add_slot(f'body-cell-{field}', f'''
+            <q-td :props="props" @click.stop>
+                <q-input :model-value="props.row.{field}" type="text"
+                         inputmode="numeric" pattern="[0-9]*" dense outlined
+                         input-class="text-right" style="width: 6rem"
+                         @change="$parent.$emit('{event}', props.row.id, $event.target.value)" />
+            </q-td>
+        ''')
+        table.on(event, lambda e, f=field: _save_inline_number(
+            e.args[0], 'made_qty' if f == 'made' else 'difficult', e.args[1]))
+    table.add_slot('body-cell-progress', '''
+        <q-td :props="props" class="progress-cell"
+              :style="{ '--progress': props.row.progress_percent + '%' }">
+            {{ props.row.progress }}
+        </q-td>
+    ''')
     table.on('rowClick', lambda e: edit_part_dialog(e.args[1]['id']))
-    ui.label('Клик по строке — редактировать').classes('text-xs text-gray-500')
+    ui.label('Клик по строке — редактировать; склад и сложность меняются '
+             'прямо в таблице').classes('text-xs text-gray-500')
 
 
 register('parts', parts_table.refresh)
+
+
+def _save_inline_number(part_id, field, value):
+    labels = {'made_qty': '«На складе»', 'difficult': '«Сложность»'}
+    try:
+        number = float(value)
+        parsed = int(number)
+        if number != parsed or parsed < 0:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        verb = 'должна' if field == 'difficult' else 'должно'
+        ui.notify(f'{labels[field]} {verb} быть целым числом не меньше 0',
+                  type='negative')
+        parts_table.refresh()
+        return
+
+    with Session() as s:
+        part = s.get(Part, part_id)
+        if part:
+            setattr(part, field, parsed)
+            s.commit()
+    parts_table.refresh()
+    refresh('assemblies', 'bom', 'dynamics')
 
 
 def edit_part_dialog(part_id=None):
