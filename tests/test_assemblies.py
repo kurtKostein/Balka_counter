@@ -36,12 +36,13 @@ def test_subassembly_ui_has_no_parent_demand_controls(monkeypatch, tmp_path):
             await user.open('/')
             table = next(iter(user.find(kind=ui.table).elements))
             column_names = {column['name'] for column in table.columns}
-            assert column_names == {'name', 'difficult', 'type', 'plan',
-                                    'done', 'remaining'}
+            assert column_names == {'name', 'difficult', 'type', 'progress'}
+            assert 'body-cell-progress' in table.slots
             child_row = next(row for row in table.rows
                              if row['id'] == child_id)
             assert child_row['difficult'] == 3
-            assert child_row['remaining'] == 24
+            assert child_row['progress'] == '52 / 28 / 24'
+            assert child_row['progress_percent'] == 54
 
             user.find(kind=ui.table).trigger(
                 'rowClick', [None, {'id': child_id}])

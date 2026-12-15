@@ -1,7 +1,8 @@
 from nicegui import ui
 from sqlalchemy.orm import joinedload
 
-from calculations import apply_stock_recalc, resolve_type_id
+from calculations import (apply_stock_recalc, completion_percent,
+                          resolve_type_id)
 from database import Assembly, AssemblyType, BOMItem, Session
 from pages.registry import refresh, register
 
@@ -14,19 +15,27 @@ def assemblies_table():
             'id': a.id, 'name': a.name,
             'difficult': a.difficult,
             'type': a.asm_type.name if a.asm_type else '—',
-            'plan': a.planned_qty,
-            'done': a.assembled_qty, 'remaining': a.remaining,
+            'progress': (f'{a.planned_qty} / {a.assembled_qty} / '
+                         f'{a.remaining}'),
+            'progress_percent': completion_percent(a.assembled_qty,
+                                                   a.planned_qty),
         } for a in asm]
 
     columns = [
         {'name': 'difficult', 'label': 'Ψ', 'field': 'difficult'},
         {'name': 'name', 'label': 'Сборка', 'field': 'name', 'align': 'left'},
         {'name': 'type', 'label': 'Тип', 'field': 'type', 'align': 'left'},
-        {'name': 'plan', 'label': 'План', 'field': 'plan'},
-        {'name': 'done', 'label': 'Собрано', 'field': 'done'},
-        {'name': 'remaining', 'label': 'Осталось', 'field': 'remaining'},
+        {'name': 'progress', 'label': 'План / Собрано / Осталось',
+         'field': 'progress', 'align': 'left'},
     ]
-    table = ui.table(columns=columns, rows=rows, row_key='id').classes('w-full')
+    table = ui.table(columns=columns, rows=rows, row_key='id').classes(
+        'w-full progress-table')
+    table.add_slot('body-cell-progress', '''
+        <q-td :props="props" class="progress-cell"
+              :style="{ '--progress': props.row.progress_percent + '%' }">
+            {{ props.row.progress }}
+        </q-td>
+    ''')
     table.on('rowClick', lambda e: edit_assembly_dialog(e.args[1]['id']))
     ui.label('Клик по строке — редактировать').classes('text-xs text-gray-500')
 
