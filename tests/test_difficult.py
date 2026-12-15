@@ -55,6 +55,11 @@ def test_part_inline_numbers_layout(db, monkeypatch):
             assert table.rows[0]['progress_percent'] == 60
             assert {'body-cell-made', 'body-cell-difficult',
                     'body-cell-progress'} <= set(table.slots)
+            for field, event in [('made', 'update-made'),
+                                 ('difficult', 'update-difficult')]:
+                template = table.slots[f'body-cell-{field}'].template
+                assert f"@keydown.enter.prevent=\"$parent.$emit('{event}', props.row.id, $event.target.value)\"" in template
+                assert f"@change=\"$parent.$emit('{event}', props.row.id, $event)\"" in template
 
             user.find(kind=ui.table).trigger('update-made', [part_id, '7'])
             await asyncio.sleep(0)

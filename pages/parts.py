@@ -7,7 +7,7 @@ from pages.registry import refresh, register
 
 ui.add_css('''
     .parts-table thead th { text-align: left; }
-    .parts-table .progress-cell {
+    .progress-table .progress-cell {
         background: linear-gradient(to right, rgba(76, 175, 80, 0.28)
             var(--progress), transparent var(--progress));
     }
@@ -43,7 +43,7 @@ def parts_table():
         {'name': 'status', 'label': 'Статус', 'field': 'status'},
     ]
     table = (ui.table(columns=columns, rows=rows, row_key='id')
-             .classes('w-full parts-table'))
+             .classes('w-full parts-table progress-table'))
     for field, event in [('made', 'update-made'),
                          ('difficult', 'update-difficult')]:
         table.add_slot(f'body-cell-{field}', f'''
@@ -51,7 +51,8 @@ def parts_table():
                 <q-input :model-value="props.row.{field}" type="text"
                          inputmode="numeric" pattern="[0-9]*" dense outlined
                          input-class="text-right" style="width: 6rem"
-                         @change="$parent.$emit('{event}', props.row.id, $event.target.value)" />
+                         @keydown.enter.prevent="$parent.$emit('{event}', props.row.id, $event.target.value)"
+                         @change="$parent.$emit('{event}', props.row.id, $event)" />
             </q-td>
         ''')
         table.on(event, lambda e, f=field: _save_inline_number(
@@ -63,8 +64,8 @@ def parts_table():
         </q-td>
     ''')
     table.on('rowClick', lambda e: edit_part_dialog(e.args[1]['id']))
-    ui.label('Клик по строке — редактировать; склад и сложность меняются '
-             'прямо в таблице').classes('text-xs text-gray-500')
+    ui.label('Клик по строке — редактировать; склад и сложность сохраняются '
+             'в таблице по Enter').classes('text-xs text-gray-500')
 
 
 register('parts', parts_table.refresh)
