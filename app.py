@@ -2,8 +2,7 @@ from nicegui import ui
 
 from export import do_export
 from import_data import do_import
-from pages.assemblies import (assemblies_table, edit_assembly_dialog,
-                              manage_types_dialog)
+from pages.assemblies import assemblies_table, edit_assembly_dialog, manage_types_dialog
 from pages.bom import bom_section
 from pages.dynamics import dynamics_section
 from pages.parts import edit_part_dialog, parts_table
