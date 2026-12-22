@@ -7,7 +7,7 @@ from database import Assembly, AssemblyType, Part, Session
 from pages.registry import register
 
 
-def _summary_card(title, rows, dialog_title, key):
+def _summary_card(title, rows, dialog_title, key, extra=None):
     done = sum(row['done'] for row in rows)
     total = sum(row['total'] for row in rows)
     percent = completion_percent(done, total)
@@ -22,6 +22,8 @@ def _summary_card(title, rows, dialog_title, key):
     def open_detail():
         content.clear()
         with content:
+            if extra is not None:
+                extra()
             _progress_rows(rows)
         dialog.open()
 
@@ -51,43 +53,24 @@ def _progress_rows(rows):
                 'w-20 text-right text-xs text-gray-500')
 
 
-def _type_rows_card(title, type_rows, dialog_title):
+def _assembly_types_block(type_rows):
+    if not type_rows:
+        return
+    ui.separator()
+    ui.label('По типам').classes('text-base font-bold')
     done = sum(row['done'] for row in type_rows)
     total = sum(row['total'] for row in type_rows)
-    with ui.dialog() as dialog, \
-            ui.card().classes('w-[36rem] max-w-full max-h-[80vh]'):
-        with ui.row().classes('items-center w-full'):
-            ui.label(dialog_title).classes('text-lg font-bold grow')
-            ui.button(icon='close', on_click=dialog.close).props(
-                'flat dense round')
-        content = ui.column().classes('w-full gap-2 overflow-auto')
-
-    def open_detail():
-        content.clear()
-        with content:
-            if not type_rows:
-                ui.label('Нет данных').classes('text-gray-500')
-            else:
-                for row in type_rows:
-                    with ui.row().classes('items-center w-full gap-3'):
-                        ui.label(row['name']).classes('w-40 truncate')
-                        ui.linear_progress(
-                            value=row['percent'] / 100,
-                            show_value=False).classes('grow')
-                        ui.label(f"{row['percent']}%").classes(
-                            'w-12 text-right')
-                        ui.label(
-                            f"готово {row['done']} / осталось {row['remaining']}"
-                        ).classes('w-40 text-right text-xs text-gray-500')
-        dialog.open()
-
-    with ui.card().classes('grow'):
-        with ui.row().classes('items-center w-full'):
-            ui.label(title).classes('text-lg font-bold grow')
-            ui.button('Детализация', on_click=open_detail).props(
-                'flat dense').mark('detail-assembly-types')
-        ui.label(f'готово {done} / осталось {total - done}').classes(
-            'text-sm text-gray-500')
+    ui.label(f'готово {done} / осталось {total - done}').classes(
+        'text-sm text-gray-500')
+    for row in type_rows:
+        with ui.row().classes('items-center w-full gap-3'):
+            ui.label(row['name']).classes('w-40 truncate')
+            ui.linear_progress(value=row['percent'] / 100,
+                               show_value=False).classes('grow')
+            ui.label(f"{row['percent']}%").classes('w-12 text-right')
+            ui.label(
+                f"готово {row['done']} / осталось {row['remaining']}"
+            ).classes('w-40 text-right text-xs text-gray-500')
 
 
 @ui.refreshable
@@ -131,8 +114,8 @@ def dynamics_section():
 
     with ui.row().classes('w-full gap-4'):
         _summary_card('Детали — всего', part_rows, 'Детали', 'parts')
-        _summary_card('Сборки — всего', assembly_rows, 'Сборки', 'assemblies')
-        _type_rows_card('Сборки по типам', type_rows, 'Сборки по типам')
+        _summary_card('Сборки — всего', assembly_rows, 'Сборки', 'assemblies',
+                      extra=lambda: _assembly_types_block(type_rows))
 
 
 register('dynamics', dynamics_section.refresh)
